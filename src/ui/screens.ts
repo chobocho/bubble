@@ -16,6 +16,8 @@ export interface AppHooks {
   onGameEvent?(e: GameEvent): void;
   /** 화면 버튼/키 조작음 */
   onUiClick?(): void;
+  /** 헬프를 썼을 때. 없으면 onUiClick 을 부른다. */
+  onHelp?(): void;
   /** 음소거 상태가 바뀌었을 때 */
   onMuteChange?(muted: boolean): void;
   /** 스테이지를 새로 시작할 때 (이전 판의 파티클 정리용) */
@@ -116,7 +118,7 @@ export class App {
   }
 
   private muteButton(): Button {
-    return { id: 'mute', x: CANVAS_W - 44, y: 8, w: 36, h: 22, label: this.muted ? 'OFF' : 'SND', enabled: true };
+    return { id: 'mute', x: CANVAS_W - 44, y: 8, w: 36, h: 22, label: this.muted ? 'OFF' : 'SND', icon: this.muted ? 'soundOff' : 'soundOn', enabled: true };
   }
 
   private hit(buttons: Button[], taps: Point[]): Button | undefined {
@@ -348,7 +350,7 @@ export class App {
     // 횟수가 남아 있고 실제로 가이드를 켰을 때만 차감한다
     if (helpRequested && this.progress.get().helps > 0 && g.activateHelp()) {
       this.progress.useHelp();
-      this.hooks.onUiClick?.();
+      (this.hooks.onHelp ?? this.hooks.onUiClick)?.();
     }
     // 마우스를 캔버스에 올려 둔 채 키보드로 조준할 때 포인터가 매 프레임 각도를 덮어쓰지 않도록, 움직였을 때만 반영한다
     const p = input.pointer;
@@ -391,6 +393,8 @@ export class App {
       r.text(`Stage ${g.stage.id}`, CANVAS_W / 2, 204, 12, UI.dim, 'center', '600');
     } else if (g.phase === 'cleared') {
       r.text('STAGE CLEAR!', CANVAS_W / 2, 152, 24, UI.accent);
+      // 시트가 없으면 아무것도 그리지 않는다 (장식이라 대체 그림이 필요 없다)
+      for (const dx of [-28, 0, 28]) r.icon('star', CANVAS_W / 2 + dx, 128 - (dx === 0 ? 4 : 0), dx === 0 ? 22 : 18);
       r.text(`Score ${g.score.toLocaleString('en-US')}`, CANVAS_W / 2, 186, 14, UI.text);
       const best = Math.max(this.bestBefore, g.score);
       const record = g.score > this.bestBefore;

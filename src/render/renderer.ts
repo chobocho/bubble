@@ -1,4 +1,5 @@
-// Canvas 2D 렌더러. 이미지 에셋 없이 모든 그래픽을 절차적으로 그려 단일 HTML 에 담는다.
+// Canvas 2D 렌더러. gamemaker '버블 슈터' 에셋 시트(setSheet)로 그리고, 시트가 아직 없거나 읽지 못하면
+// 같은 요소를 절차적으로 그린다. 어느 쪽이든 단일 HTML 에 담긴다.
 // 논리 좌표(288×480)로 그리고, 화면 비율을 유지하며 devicePixelRatio 를 곱한 백킹 스토어로 선명하게 출력한다.
 import { type Color, cellToPixel, type Point } from '../core/board';
 import {
@@ -15,9 +16,21 @@ export interface Rect {
   h: number;
 }
 
+/** 에셋 시트 (8열, 한 칸 128px) 의 칸 번호. gamemaker/core/packs/bubbles.py 의 배치와 같다. 0~7 은 색 번호 순의 버블. */
+export const SHEET_COLS = 8;
+export const SHEET_CELL = 128;
+export const POP_FRAMES = 8;
+export const CELL = {
+  pop: 8, base: 16, arrow: 17, wall: 18, ceiling: 19, bg: 20, deadline: 21, aimDot: 22, spark: 23,
+  left: 24, right: 25, pause: 26, star: 27, soundOn: 28, soundOff: 29, lock: 30, logo: 31,
+} as const;
+export type IconName = 'left' | 'right' | 'pause' | 'star' | 'soundOn' | 'soundOff' | 'lock' | 'logo';
+
 export interface Button extends Rect {
   id: string;
   label: string;
+  /** 시트가 준비됐으면 label 대신 그릴 아이콘 */
+  icon?: IconName;
   sub?: string;
   enabled: boolean;
   selected?: boolean;
@@ -71,12 +84,30 @@ function create2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   return ctx;
 }
 
+/** 터짐·입자 이펙트(흰빛)를 물들일 색. 어두운 배경에서 잘 보이도록 버블 색을 밝힌다. */
+const EFFECT_TINT = PALETTE.map((hex) => mix(hex, [255, 255, 255], 0.45));
+const WALL_TILE = 16;
+const CEILING_TILE = 32;
+const BG_TILE = 64;
+
+interface CellOptions {
+  /** 불투명한 부분을 이 색으로 물들인다 (흰빛 이펙트용) */
+  tint?: string;
+  alpha?: number;
+  /** 캐시할 스프라이트의 논리 크기. 그리는 크기가 매번 달라지는 입자는 고정값을 줘 캐시가 늘지 않게 한다. */
+  res?: number;
+}
+
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
   readonly ctx: CanvasRenderingContext2D;
   /** 논리 좌표 → 백킹 스토어 픽셀 배율 */
   private pixelScale = 1;
   private sprites: HTMLCanvasElement[] = [];
+  private sheet: CanvasImageSource | null = null;
+  /** 시트의 칸을 화면 배율에 맞춰 미리 줄여 둔 스프라이트. 키: 칸|픽셀 크기|물들임 색 */
+  private cellCache = new Map<string, HTMLCanvasElement>();
+  private background: HTMLCanvasElement | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -95,11 +126,103 @@ export class Renderer {
     this.canvas.width = Math.max(1, Math.round(CANVAS_W * scale * dpr));
     this.canvas.height = Math.max(1, Math.round(CANVAS_H * scale * dpr));
     this.pixelScale = this.canvas.width / CANVAS_W;
+    this.rebuild();
+  }
+
+  /** 로드가 끝난 에셋 시트를 넘긴다. null 이면 절차적 그리기로 돌아간다. */
+  setSheet(sheet: CanvasImageSource | null): void {
+    this.sheet = sheet;
+    this.rebuild();
+  }
+
+  get hasSheet(): boolean {
+    return this.sheet !== null;
+  }
+
+  private rebuild(): void {
+    this.cellCache.clear();
     this.buildSprites();
+    this.buildBackground();
+  }
+
+  /**
+   * 시트의 칸 하나를 size(논리 px) 크기로 줄인 스프라이트. 매 프레임 큰 시트에서 줄여 그리면 흐려지고 느리므로 캐시한다.
+   * 원본(128px)보다 크게 만들어도 선명해지지 않으므로 그 이상은 만들지 않는다.
+   */
+  private cellSprite(cell: number, size: number, tint?: string): HTMLCanvasElement | null {
+    const sheet = this.sheet;
+    if (!sheet) return null;
+    const px = Math.min(SHEET_CELL, Math.max(2, Math.ceil(size * this.pixelScale)));
+    const key = `${cell}|${px}|${tint ?? ''}`;
+    let c = this.cellCache.get(key);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = c.height = px;
+      const g = create2d(c);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      const sx = (cell % SHEET_COLS) * SHEET_CELL;
+      const sy = Math.floor(cell / SHEET_COLS) * SHEET_CELL;
+      g.drawImage(sheet, sx, sy, SHEET_CELL, SHEET_CELL, 0, 0, px, px);
+      if (tint) {
+        g.globalCompositeOperation = 'source-in';
+        g.fillStyle = tint;
+        g.fillRect(0, 0, px, px);
+      }
+      this.cellCache.set(key, c);
+    }
+    return c;
+  }
+
+  /** 시트의 칸을 (x, y) 에서 size 크기로 그린다. 시트가 없으면 false — 호출부가 절차적 그리기로 대신한다. */
+  private drawCell(cell: number, x: number, y: number, size: number, opt: CellOptions = {}): boolean {
+    const sprite = this.cellSprite(cell, opt.res ?? size, opt.tint);
+    if (!sprite) return false;
+    const { ctx } = this;
+    const alpha = opt.alpha ?? 1;
+    if (alpha <= 0) return true;
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = prev * Math.min(1, alpha);
+    ctx.drawImage(sprite, x, y, size, size);
+    ctx.globalAlpha = prev;
+    return true;
+  }
+
+  /** (cx, cy) 를 중심으로 아이콘을 그린다. 시트가 없으면 false. */
+  icon(name: IconName, cx: number, cy: number, size: number, alpha = 1): boolean {
+    return this.drawCell(CELL[name], cx - size / 2, cy - size / 2, size, { alpha });
+  }
+
+  /** 배경 타일을 깔고 아래로 갈수록 어두워지게 덮은 그림을 백킹 스토어 크기로 한 번만 만든다 */
+  private buildBackground(): void {
+    this.background = null;
+    const tile = this.cellSprite(CELL.bg, BG_TILE);
+    if (!tile) return;
+    const c = document.createElement('canvas');
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    const g = create2d(c);
+    const pattern = g.createPattern(tile, 'repeat');
+    if (!pattern) return;
+    g.fillStyle = pattern;
+    g.fillRect(0, 0, c.width, c.height);
+    const shade = g.createLinearGradient(0, 0, 0, c.height);
+    shade.addColorStop(0, 'rgba(24,32,56,0.2)');
+    shade.addColorStop(1, 'rgba(8,10,20,0.85)');
+    g.fillStyle = shade;
+    g.fillRect(0, 0, c.width, c.height);
+    this.background = c;
   }
 
   /** 색마다 버블 스프라이트를 한 번만 그려 두고 drawImage 로 재사용한다 (매 프레임 그라디언트 생성 비용 제거) */
   private buildSprites(): void {
+    if (this.sheet) {
+      const fromSheet = PALETTE.map((_, color) => this.cellSprite(color, 2 * R));
+      if (fromSheet.every((c): c is HTMLCanvasElement => c !== null)) {
+        this.sprites = fromSheet;
+        return;
+      }
+    }
     const px = Math.max(8, Math.ceil(2 * R * this.pixelScale));
     this.sprites = PALETTE.map((hex) => {
       const c = document.createElement('canvas');
@@ -127,6 +250,12 @@ export class Renderer {
 
   beginFrame(): void {
     const { ctx } = this;
+    if (this.background) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.background, 0, 0);
+      ctx.setTransform(this.pixelScale, 0, 0, this.pixelScale, 0, 0);
+      return;
+    }
     ctx.setTransform(this.pixelScale, 0, 0, this.pixelScale, 0, 0);
     const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
     grad.addColorStop(0, UI.bg0);
@@ -142,6 +271,25 @@ export class Renderer {
     ctx.globalAlpha = prev * Math.min(1, alpha);
     ctx.drawImage(this.sprites[color], x - radius, y - radius, radius * 2, radius * 2);
     ctx.globalAlpha = prev;
+  }
+
+  /** 터지는 버블. t ∈ [0,1] 은 진행도. 버블은 빠르게 사라지고 그 색으로 물든 터짐 이펙트가 퍼진다. */
+  pop(x: number, y: number, color: Color, t: number): void {
+    if (!this.sheet) {
+      this.bubble(x, y, color, R * (1 + t * 0.5), 1 - t);
+      return;
+    }
+    this.bubble(x, y, color, R * (1 + t * 0.35), 1 - t * 2.5);
+    const frame = Math.min(POP_FRAMES - 1, Math.max(0, Math.floor(t * POP_FRAMES)));
+    const size = R * 3.4;
+    this.drawCell(CELL.pop + frame, x - size / 2, y - size / 2, size, { tint: EFFECT_TINT[color] });
+  }
+
+  /** 터질 때 튀는 입자 */
+  spark(x: number, y: number, color: Color, radius: number, alpha: number): void {
+    const size = radius * 3.6;
+    if (this.drawCell(CELL.spark, x - size / 2, y - size / 2, size, { tint: EFFECT_TINT[color], alpha, res: 18 })) return;
+    this.bubble(x, y, color, radius, alpha);
   }
 
   text(str: string, x: number, y: number, size: number, color: string = UI.text, align: CanvasTextAlign = 'center', weight = 'bold'): void {
@@ -172,14 +320,17 @@ export class Renderer {
     const color = b.enabled ? UI.text : UI.dim;
     if (b.locked) {
       this.lock(b.x + b.w / 2, b.y + b.h / 2 - (b.sub ? 5 : 0));
+    } else if (b.icon && this.icon(b.icon, b.x + b.w / 2, b.y + b.h / 2, Math.min(b.w, b.h) - 4, b.enabled ? 1 : 0.5)) {
+      // 아이콘으로 그렸다
     } else {
       this.text(b.label, b.x + b.w / 2, b.y + b.h / 2 - (b.sub ? 6 : 0), b.sub ? 15 : 13, color);
     }
     if (b.sub) this.text(b.sub, b.x + b.w / 2, b.y + b.h - 10, 9, b.locked ? UI.dim : UI.accent, 'center', '600');
   }
 
-  /** 잠긴 스테이지 자물쇠 아이콘 (이모지 글꼴 의존을 피하려고 직접 그린다) */
+  /** 잠긴 스테이지 자물쇠 아이콘 (이모지 글꼴 의존을 피하려고 시트의 그림을 쓰거나 직접 그린다) */
   private lock(x: number, y: number): void {
+    if (this.icon('lock', x, y + 1, 18, 0.75)) return;
     const { ctx } = this;
     ctx.strokeStyle = UI.dim;
     ctx.lineWidth = 2;
@@ -239,6 +390,10 @@ export class Renderer {
   private walls(): void {
     const { ctx } = this;
     for (const x of [0, BOARD_RIGHT]) {
+      if (this.sheet) {
+        for (let y = 0; y < CANVAS_H; y += WALL_TILE) this.drawCell(CELL.wall, x, y, WALL_TILE);
+        continue;
+      }
       const grad = ctx.createLinearGradient(x, 0, x + BOARD_LEFT, 0);
       grad.addColorStop(0, UI.wall1);
       grad.addColorStop(0.5, UI.wall0);
@@ -248,9 +403,16 @@ export class Renderer {
     }
   }
 
-  /** 내려온 천장을 금속판으로 그린다. 판 아래 가장자리에 리벳을 찍어 하강을 눈에 띄게 한다. */
+  /** 내려온 천장을 금속판으로 그린다. 판 아래 가장자리의 단과 리벳으로 하강을 눈에 띄게 한다. */
   private ceiling(top: number): void {
     const { ctx } = this;
+    if (this.sheet) {
+      // 판의 아랫단이 천장 경계에 오도록 아래에서 위로 쌓는다. 화면 위로 넘치는 부분은 캔버스가 잘라 낸다.
+      for (let y = top - CEILING_TILE; y > -CEILING_TILE; y -= CEILING_TILE) {
+        for (let x = BOARD_LEFT; x < BOARD_RIGHT; x += CEILING_TILE) this.drawCell(CELL.ceiling, x, y, CEILING_TILE);
+      }
+      return;
+    }
     const grad = ctx.createLinearGradient(0, 0, 0, top);
     grad.addColorStop(0, UI.wall1);
     grad.addColorStop(1, UI.wall0);
@@ -268,6 +430,12 @@ export class Renderer {
     const { ctx } = this;
     // 실효 행이 DEADLINE_ROW 에 닿는 버블의 윗부분 높이. 천장과 무관하게 화면상 고정 위치다.
     const y = BOARD_TOP + R + DEADLINE_ROW * ROW_H - R * 0.6;
+    if (this.sheet) {
+      for (let x = BOARD_LEFT; x < BOARD_RIGHT; x += WALL_TILE) {
+        this.drawCell(CELL.deadline, x, y - WALL_TILE / 2, WALL_TILE, { alpha: 0.8 });
+      }
+      return;
+    }
     ctx.save();
     ctx.setLineDash([6, 5]);
     ctx.strokeStyle = 'rgba(255,90,90,0.55)';
@@ -297,6 +465,7 @@ export class Renderer {
         const y = a.y + (b.y - a.y) * t;
         // 발사대 근처 점은 버블과 겹치지 않게 생략
         if (Math.hypot(x - SHOOTER_X, y - SHOOTER_Y) < R + 4) continue;
+        if (this.drawCell(CELL.aimDot, x - 3, y - 3, 6, { alpha: 0.85 })) continue;
         ctx.beginPath();
         ctx.arc(x, y, 1.7, 0, Math.PI * 2);
         ctx.fill();
@@ -308,23 +477,29 @@ export class Renderer {
 
   private launcher(game: Game): void {
     const { ctx } = this;
-    // 받침
-    ctx.fillStyle = UI.wall1;
-    ctx.beginPath();
-    ctx.arc(SHOOTER_X, SHOOTER_Y + 18, 26, Math.PI, 0);
-    ctx.fill();
-    // 회전 화살표
+    // 받침: 반지름 26 의 반원. 시트의 받침은 칸의 3/4 높이를 바닥으로 하는 반지름 0.95(칸 절반 기준)의 반원이다.
+    const baseHalf = 26 / 0.95;
+    if (!this.drawCell(CELL.base, SHOOTER_X - baseHalf, SHOOTER_Y + 18 - baseHalf * 1.5, baseHalf * 2)) {
+      ctx.fillStyle = UI.wall1;
+      ctx.beginPath();
+      ctx.arc(SHOOTER_X, SHOOTER_Y + 18, 26, Math.PI, 0);
+      ctx.fill();
+    }
+    // 회전 화살표: 발사대 중심에서 R-2 ~ R+46 구간 (길이 48)
     ctx.save();
     ctx.translate(SHOOTER_X, SHOOTER_Y);
     ctx.rotate(-game.angle);
-    ctx.fillStyle = UI.accent;
-    ctx.beginPath();
-    ctx.moveTo(R + 46, 0);
-    ctx.lineTo(R + 30, -7);
-    ctx.lineTo(R + 30, 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillRect(R - 2, -2, 34, 4);
+    const arrowHalf = 27;
+    if (!this.drawCell(CELL.arrow, R + 22 - arrowHalf, -arrowHalf, arrowHalf * 2)) {
+      ctx.fillStyle = UI.accent;
+      ctx.beginPath();
+      ctx.moveTo(R + 46, 0);
+      ctx.lineTo(R + 30, -7);
+      ctx.lineTo(R + 30, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(R - 2, -2, 34, 4);
+    }
     ctx.restore();
 
     if (game.phase === 'aiming' || game.phase === 'resolving') this.bubble(SHOOTER_X, SHOOTER_Y, game.current);
@@ -350,9 +525,11 @@ export class Renderer {
     this.text(score.toLocaleString('en-US'), CANVAS_W / 2, mid, 12, UI.accent);
     // 일시정지 버튼
     const p = PAUSE_BUTTON;
-    ctx.fillStyle = UI.dim;
-    ctx.fillRect(p.x + p.w / 2 - 5, p.y + 6, 3.5, p.h - 12);
-    ctx.fillRect(p.x + p.w / 2 + 1.5, p.y + 6, 3.5, p.h - 12);
+    if (!this.icon('pause', p.x + p.w / 2, p.y + p.h / 2, 14, 0.7)) {
+      ctx.fillStyle = UI.dim;
+      ctx.fillRect(p.x + p.w / 2 - 5, p.y + 6, 3.5, p.h - 12);
+      ctx.fillRect(p.x + p.w / 2 + 1.5, p.y + 6, 3.5, p.h - 12);
+    }
     this.aimButton(AIM_LEFT_BUTTON, -1);
     this.aimButton(AIM_RIGHT_BUTTON, 1);
     this.button({
@@ -364,12 +541,13 @@ export class Renderer {
     this.text(String(shotsUntilDrop), 226, 448, 15, warning ? (blink ? UI.danger : UI.text) : UI.text);
   }
 
-  /** 미세 조준 버튼. 이모지 글꼴 의존을 피하려고 삼각형을 직접 그린다. dir: -1 왼쪽, +1 오른쪽 */
+  /** 미세 조준 버튼. 이모지 글꼴 의존을 피하려고 시트의 화살 그림을 쓰거나 삼각형을 직접 그린다. dir: -1 왼쪽, +1 오른쪽 */
   private aimButton(b: Rect, dir: -1 | 1): void {
     const { ctx } = this;
     this.roundRect(b, 8, 'rgba(47,59,94,0.55)', 'rgba(255,255,255,0.12)');
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
+    if (this.icon(dir < 0 ? 'left' : 'right', cx, cy, 24)) return;
     ctx.fillStyle = UI.text;
     ctx.beginPath();
     ctx.moveTo(cx + dir * 8, cy);

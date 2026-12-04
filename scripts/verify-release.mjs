@@ -28,7 +28,16 @@ export function verifyRelease(dir) {
   const size = statSync(file).size;
 
   if (/<script\b[^>]*\bsrc\s*=/i.test(html)) errors.push('외부 <script src> 참조가 있습니다');
-  if (/<link\b[^>]*\bhref\s*=/i.test(html)) errors.push('외부 <link href> 참조가 있습니다');
+  // <link href> 는 data URI (인라인 파비콘) 만 허용한다
+  let favicon = false;
+  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/i.exec(m[0]);
+    if (!href) continue;
+    const value = href[1] ?? href[2] ?? href[3] ?? '';
+    if (!/^data:/i.test(value)) errors.push('외부 <link href> 참조가 있습니다');
+    else if (/\brel\s*=\s*["']?icon\b/i.test(m[0]) && /^data:image\//i.test(value)) favicon = true;
+  }
+  if (!favicon) errors.push('인라인 파비콘(<link rel="icon" href="data:image/...">)이 없습니다');
   if (/url\(\s*['"]?http/i.test(html)) errors.push('url(http...) 참조가 있습니다');
   if (/import\(\s*['"`]\.{0,2}\//.test(html)) errors.push('상대 경로 동적 import 가 있습니다');
 

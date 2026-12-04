@@ -178,6 +178,27 @@ describe('App 스모크', () => {
     expect(g.phase).toBe('aiming');
   });
 
+  it('정상: 헬프를 쓰면 onHelp 를, 없으면 onUiClick 을 부른다', () => {
+    for (const withHelpHook of [true, false]) {
+      const store = new ProgressStore(() => new Mem());
+      store.recordClear(1, 1);
+      const heard: string[] = [];
+      const app = new App(store, STAGES, {
+        onUiClick: () => heard.push('click'),
+        ...(withHelpHook ? { onHelp: () => heard.push('help') } : {}),
+      });
+      app.update(1 / 120, keys('Enter'));
+      app.update(1 / 120, keys('Enter'));
+      const g = app.game;
+      if (!g) throw new Error('게임 없음');
+      g.shotsUsed = 1;
+      heard.length = 0;
+      app.update(1 / 120, keys('KeyH'));
+      expect(g.helpActive).toBe(true);
+      expect(heard).toEqual([withHelpHook ? 'help' : 'click']);
+    }
+  });
+
   it('엣지: 헬프 횟수가 0 이면 켜지지 않는다', () => {
     const store = new ProgressStore(() => new Mem());
     store.recordClear(1, 1);

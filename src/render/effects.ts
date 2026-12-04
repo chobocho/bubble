@@ -18,7 +18,7 @@ interface Particle {
 }
 
 const GRAVITY = 1400;
-const POP_LIFE = 0.22;
+const POP_LIFE = 0.3;
 const SPARK_LIFE = 0.45;
 const SPARKS_PER_POP = 4;
 /** 천장 하강 직후 강한 흔들림 지속 시간 (초) */
@@ -112,18 +112,14 @@ export class Effects {
   }
 
   draw(r: Renderer): void {
-    const { ctx } = r;
     for (const p of this.particles) {
       if (p.kind === 'pop') {
-        const t = 1 - p.life / p.maxLife;
-        r.bubble(p.x, p.y, p.color, R * (1 + t * 0.5), 1 - t);
+        r.pop(p.x, p.y, p.color, 1 - p.life / p.maxLife);
       } else if (p.kind === 'fall') {
         r.bubble(p.x, p.y, p.color);
       } else {
         const t = p.life / p.maxLife;
-        ctx.globalAlpha = t;
-        r.bubble(p.x, p.y, p.color, 3 + 2 * t);
-        ctx.globalAlpha = 1;
+        r.spark(p.x, p.y, p.color, 3 + 2 * t, t);
       }
     }
   }

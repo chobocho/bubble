@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>bubble 작업 기록</title>
+<style>
+body { font-family: sans-serif; max-width: 900px; margin: 24px auto; padding: 0 16px; line-height: 1.6; }
+h2 { font-size: 1.1em; margin-top: 28px; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #999; padding: 3px 10px; text-align: left; }
+</style>
+</head>
+<body>
+<h1>bubble 작업 기록</h1>
+<p>최근 기록입니다. 2026-10-30 까지의 기록은 <code>history.md</code> 에 있습니다.</p>
+
+<h2>[2026-12-05 00:40] gamemaker 로 만든 그래픽·오디오 에셋과 파비콘 적용</h2>
+<ul>
+<li><b>요청:</b> gamemaker 로 그래픽 에셋과 오디오 에셋을 생성하고, 생성한 것을 gamemaker 에 추가한 뒤 bubble 게임을 업데이트. 파비콘도 생성해 적용.</li>
+<li><b>gamemaker 쪽:</b> 새 기본 에셋 묶음 <b>버블 슈터</b>(<code>gamemaker/core/packs/bubbles.py</code>)를 등록. 그림 시트 32칸, 효과음 12종, 버블 로고 파비콘을 코드로 만든다. <code>python tools/make_bubble_pack.py &lt;폴더&gt; --size 128</code> 로 내보낸다.</li>
+<li><b>가져온 에셋(<code>src/assets/</code>):</b>
+<table>
+<tr><th>파일</th><th>내용</th></tr>
+<tr><td><code>bubble_tiles_128.png</code> (209 KB)</td><td>버블 8색(색마다 다른 속무늬), 터짐 8장, 발사대 받침·화살표·옆벽·천장 판·배경·경계선·조준 점·입자, 단추 그림 8종</td></tr>
+<tr><td><code>bb_*.wav</code> 12종 (253 KB)</td><td>발사, 벽 튕김, 붙음, 터짐, 큰 터짐, 낙하, 천장 하강, 하강 경고, 클리어, 게임 오버, 버튼, 헬프</td></tr>
+<tr><td><code>favicon.png</code> (64px)</td><td>버블 셋을 쌓은 로고</td></tr>
+</table></li>
+<li><b>게임에서 바뀐 것:</b>
+  <ul>
+  <li>버블, 배경, 옆벽, 천장, 경계선, 조준 점, 발사대, 화살표, 미세 조준·일시정지·소리·자물쇠 아이콘을 에셋 시트로 그린다. 클리어 화면에 별 셋을 그린다.</li>
+  <li>터짐은 버블 색으로 물들인 8장 이펙트와 반짝임 입자로 바꿨다(지속 0.22초 → 0.3초).</li>
+  <li>효과음은 WAV 샘플을 재생한다. 새 소리: 6개 이상 터질 때의 큰 터짐, 천장 하강 경고(경고가 켜질 때 한 번), 버튼, 헬프.</li>
+  <li>시트를 읽기 전이거나 샘플이 깨졌으면 전처럼 Canvas 2D 와 WebAudio 합성으로 대신한다.</li>
+  <li>파비콘은 빌드할 때 data URI 로 <code>&lt;head&gt;</code> 에 넣는다(릴리스는 여전히 <code>index.html</code> 한 파일).</li>
+  </ul></li>
+<li><b>도구:</b> <code>npm run sync:assets -- &lt;묶음 폴더&gt;</code>(에셋 복사). 릴리스 검증은 <code>&lt;link href&gt;</code> 를 data URI 만 허용하고, 인라인 파비콘이 없으면 실패한다.</li>
+<li><b>검증:</b> typecheck 오류 0, vitest 14개 파일 368개 통과, <code>build.sh</code> 전체 통과(verify-release OK). Chrome 에서 타이틀 → 스테이지 선택 → 플레이 → 발사 → 일시정지까지 확인했고 콘솔 오류 없음. 릴리스에 든 파비콘 바이트가 <code>favicon.png</code> 와 같음을 확인.</li>
+<li><b>비고:</b> 릴리스 크기 55 KB → 669 KB(기준 2 MB 미만). 소리는 귀로 들어 보지 못했다(샘플 디코딩과 재생 경로는 테스트로만 확인). 터짐 이펙트는 0.3초라 화면 캡처로는 확인하지 못했다.</li>
+</ul>
+</body>
+</html>

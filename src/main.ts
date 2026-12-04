@@ -1,4 +1,5 @@
 // 진입점: 캔버스·입력·저장소·화면 상태를 연결하고 고정 스텝 루프를 돌린다.
+import { SHEET_URL, SOUND_URLS } from './assets/index';
 import { type AudioContextLike, Sfx, type SfxName } from './audio/sfx';
 import { STEP } from './core/constants';
 import type { GameEvent } from './core/game';
@@ -16,6 +17,10 @@ const canvas = document.getElementById('game');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('#game 캔버스가 없습니다');
 
 const renderer = new Renderer(canvas);
+// 에셋 시트는 data URI 라 곧바로 디코딩되지만 비동기다. 준비되기 전과 실패했을 때는 렌더러가 절차적으로 그린다.
+const sheet = new Image();
+sheet.onload = () => renderer.setSheet(sheet);
+sheet.src = SHEET_URL;
 const input = new InputController(canvas);
 const progress = new ProgressStore(() => window.localStorage);
 const effects = new Effects(Date.now() >>> 0);
@@ -26,30 +31,28 @@ const w = window as unknown as { AudioContext?: AudioCtor; webkitAudioContext?: 
 const sfx = new Sfx(() => {
   const Ctor = w.AudioContext ?? w.webkitAudioContext;
   return Ctor ? new Ctor() : null;
-});
+}, SOUND_URLS);
 sfx.muted = progress.get().muted;
 // 자동재생 정책: 첫 사용자 제스처 안에서 AudioContext 를 만들거나 resume 해야 소리가 난다
 const unlockAudio = () => sfx.unlock();
 window.addEventListener('pointerdown', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
 
-const EVENT_SFX: Record<GameEvent['type'], SfxName> = {
-  fire: 'fire',
-  bounce: 'bounce',
-  stick: 'stick',
-  pop: 'pop',
-  drop: 'drop',
-  ceiling: 'ceiling',
-  clear: 'clear',
-  gameover: 'gameover',
-};
+/** 한 번에 이만큼 이상 터지면 큰 터짐 소리를 낸다 */
+const BIG_POP = 6;
+
+function eventSfx(e: GameEvent): SfxName {
+  if (e.type === 'pop') return e.cells.length >= BIG_POP ? 'popBig' : 'pop';
+  return e.type;
+}
 
 const app = new App(progress, STAGES, {
   onGameEvent(e) {
-    sfx.play(EVENT_SFX[e.type]);
+    sfx.play(eventSfx(e));
     effects.handle(e);
   },
-  onUiClick: () => sfx.play('bounce'),
+  onUiClick: () => sfx.play('click'),
+  onHelp: () => sfx.play('help'),
   onMuteChange(muted) {
     sfx.muted = muted;
   },
@@ -66,6 +69,8 @@ document.addEventListener('visibilitychange', () => {
 
 let last = performance.now();
 let acc = 0;
+/** 천장 하강 경고음은 경고가 켜지는 순간에 한 번만 낸다 */
+let warned = false;
 
 function frame(now: number): void {
   acc += Math.min(0.25, Math.max(0, (now - last) / 1000));
@@ -83,6 +88,9 @@ function frame(now: number): void {
       steps++;
     }
     if (steps === MAX_STEPS_PER_FRAME) acc = 0;
+    const warning = app.screen === 'playing' && app.game !== null && !app.game.paused && app.game.dropWarning;
+    if (warning && !warned) sfx.play('warn');
+    warned = warning;
   }
   app.draw(renderer);
   requestAnimationFrame(frame);

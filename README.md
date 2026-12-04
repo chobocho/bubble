@@ -1,7 +1,7 @@
 # Bubble
 
 브라우저에서 바로 실행되는 퍼즐 보블 스타일 버블 슈터 게임입니다.
-TypeScript로 작성했으며, 빌드 결과물은 외부 리소스 없이 동작하는 **단일 `index.html` 파일**(약 53 KB)입니다.
+TypeScript로 작성했으며, 빌드 결과물은 외부 리소스 없이 동작하는 **단일 `index.html` 파일**(약 670 KB)입니다.
 서버 없이 `file://`로 열어도 실행됩니다.
 
 ## 특징
@@ -13,7 +13,9 @@ TypeScript로 작성했으며, 빌드 결과물은 외부 리소스 없이 동�
 - 벽 반사를 포함한 조준 가이드선
   - 스테이지 1은 항상 표시, 스테이지 2부터는 각 판의 첫 발에만 표시
   - 헬프를 쓰면 다음 1발 동안 가이드 표시 (월드와 관계없이 반사 경로까지)
-- 모든 그래픽은 Canvas 2D로, 모든 효과음은 WebAudio로 코드에서 생성 (이미지·오디오 파일 없음)
+- 그래픽·효과음·파비콘은 [gamemaker](https://github.com/chobocho/gamemaker)의 **버블 슈터** 기본 에셋 묶음으로 생성 (아래 [에셋](#에셋) 참고)
+  - 유리 버블 8색은 색마다 속무늬(점, 세모, 물방울, 별, 마름모, 네모, 고리, 십자)가 달라 색을 가리기 어려워도 구분 가능
+  - 모두 data URI로 `index.html` 안에 담기며, 시트나 샘플을 읽지 못하면 Canvas 2D·WebAudio 합성으로 대신 그리고 소리 냄
 - 진행도(해금 스테이지, 스테이지별 최고 점수, 음소거 설정, 헬프 횟수)를 `localStorage`에 저장
   - 저장소를 쓸 수 없는 환경에서는 메모리에만 보관하고 게임은 정상 진행
 - 마우스·터치·키보드 지원, 창 크기에 맞춰 화면 비율 유지
@@ -77,6 +79,7 @@ npm run typecheck      # 타입 검사
 npm run gen:stages     # 스테이지 11~200 재생성 → src/stages/stages.json
 npm run build          # release/index.html 빌드
 npm run verify:release # 릴리스 결과물 검증
+npm run sync:assets -- <묶음 폴더>  # gamemaker 에셋 묶음 → src/assets 복사
 ```
 
 ### 빌드
@@ -106,9 +109,32 @@ build.bat
 릴리스 검증(`scripts/verify-release.mjs`)은 다음 조건을 확인합니다.
 
 - `release/`에 `index.html` 하나만 있는지
-- 외부 `src`/`href` 참조와 원격 `url(...)`이 없는지
+- 외부 `src`/`href` 참조와 원격 `url(...)`이 없는지 (`<link href>`는 data URI만 허용)
+- 파비콘이 data URI로 포함됐는지
 - 스크립트가 인라인으로 포함됐는지
 - 파일 크기가 2 MB 미만인지
+
+### 에셋
+
+`src/assets/`의 그림 시트(`bubble_tiles_128.png`, 8열 4행·한 칸 128px), 효과음 12종(`bb_*.wav`), 파비콘(`favicon.png`)은
+직접 그리거나 녹음한 파일이 아니라 gamemaker가 코드로 만든 결과물입니다. 다시 만들려면:
+
+```bash
+# gamemaker 저장소에서: 시트·효과음·파비콘 생성
+python tools/make_bubble_pack.py <묶음 폴더> --size 128
+# 이 저장소에서: src/assets 로 복사
+npm run sync:assets -- <묶음 폴더>
+```
+
+| 시트 칸 | 내용 | 게임에서 쓰는 곳 |
+|---|---|---|
+| 0~7 | 버블 8색 | 보드·발사·NEXT·낙하 버블 |
+| 8~15 | 터짐 8장 (흰빛) | 버블 색으로 물들여 터짐 이펙트 |
+| 16~23 | 발사대 받침, 화살표, 옆벽, 천장 판, 배경, 경계선, 조준 점, 반짝임 입자 | 플레이 화면 |
+| 24~31 | 왼쪽·오른쪽·일시정지·별·소리 켬·소리 끔·자물쇠·로고 | 버튼, 클리어 화면, 파비콘 |
+
+효과음은 발사, 벽 튕김, 붙음, 터짐, 큰 터짐(6개 이상), 낙하, 천장 하강, 하강 경고, 클리어, 게임 오버, 버튼, 헬프입니다.
+파비콘은 빌드할 때 `vite.config.ts`의 플러그인이 `<link rel="icon">` data URI로 넣습니다.
 
 ## 프로젝트 구조
 
@@ -116,13 +142,14 @@ build.bat
 src/
   core/      게임 규칙 (DOM 비의존): 육각 그리드 보드, 매칭·낙하 판정, 발사 물리, 게임 상태 머신, 시드 난수
   stages/    스테이지 정의, 수제 스테이지, 패턴 기반 생성기, stages.json
-  render/    Canvas 렌더러, 파티클·흔들림 효과
+  assets/    gamemaker 로 만든 그림 시트·효과음·파비콘과 가져오기 모듈
+  render/    Canvas 렌더러 (에셋 시트 + 절차적 대체 그리기), 파티클·흔들림 효과
   input/     마우스·터치·키보드 입력
-  audio/     WebAudio 합성 효과음
+  audio/     효과음 (WAV 샘플 재생 + WebAudio 합성 대체음)
   storage/   진행도 저장
   ui/        타이틀·스테이지 선택·플레이 화면 전환
   main.ts    진입점 (고정 스텝 게임 루프)
-scripts/     스테이지 생성, 릴리스 검증 스크립트
+scripts/     스테이지 생성, 릴리스 검증, 에셋 복사 스크립트
 tests/       단위·통합 테스트
 ```
 

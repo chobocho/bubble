@@ -10,7 +10,8 @@
     "test": "vitest run",
     "gen:stages": "tsx scripts/gen-stages.ts",
     "build": "vite build",
-    "verify:release": "node scripts/verify-release.mjs"
+    "verify:release": "node scripts/verify-release.mjs",
+    "sync:assets": "node scripts/sync-assets.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
