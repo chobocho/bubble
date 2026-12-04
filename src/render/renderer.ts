@@ -403,7 +403,7 @@ export class Renderer {
     }
   }
 
-  /** 내려온 천장을 금속판으로 그린다. 판 아래 가장자리의 단과 리벳으로 하강을 눈에 띄게 한다. */
+  /** 내려온 천장을 테두리 판으로 그린다. 판 아래 가장자리의 금테로 하강을 눈에 띄게 한다. */
   private ceiling(top: number): void {
     const { ctx } = this;
     if (this.sheet) {
